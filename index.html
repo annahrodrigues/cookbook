@@ -159,7 +159,7 @@
   .toc a{break-inside:avoid}
   .toc a{
     display:grid;
-    grid-template-columns:2.6rem 1fr auto;
+    grid-template-columns:2.6rem 1fr;
     align-items:baseline;
     gap:10px;
     padding:9px 0;
@@ -169,7 +169,7 @@
     font-size:15px;
   }
   .toc a:hover{color:var(--accent)}
-  .toc a span:first-child,.toc a span:last-child{
+  .toc a span:first-child{
     font-family:var(--cond);font-variant-numeric:tabular-nums;
     letter-spacing:.1em;font-size:12px;color:var(--muted);text-transform:uppercase;
   }
@@ -2847,8 +2847,35 @@
   var next = document.getElementById('next');
   var total = pages.length;
   var current = 0;
+  var baseTitle = document.title;
 
   var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+
+  /* ── endereço próprio por página: .../#moussaka ── */
+  var EXTRA = { 'ı':'i', 'İ':'i', 'ł':'l', 'Ł':'l', 'ø':'o', 'Ø':'o', 'æ':'ae', 'Æ':'ae', 'đ':'d', 'Đ':'d', 'ß':'ss' };
+  function slugify(s){
+    return s.replace(/[ıİłŁøØæÆđĐß]/g, function(c){ return EXTRA[c]; })
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  var slugs = [], usedSlugs = {};
+  pages.forEach(function(page, i){
+    if(i === 0){ slugs.push(''); return; }            // capa = endereço sem #
+    var base = slugify(page.dataset.title || '') || ('pagina-' + (i + 1));
+    var s = base, n = 2;
+    while(usedSlugs[s]){ s = base + '-' + n; n++; }
+    usedSlugs[s] = true;
+    slugs.push(s);
+  });
+  function pageFromHash(){
+    var h = decodeURIComponent((location.hash || '').replace(/^#/, ''));
+    if(!h) return 0;
+    var i = slugs.indexOf(h);
+    if(i < 0 && /^\d+$/.test(h)) i = parseInt(h, 10) - 1;   // #12 também vale
+    if(i < 0) i = slugs.indexOf(slugify(h));
+    return i < 0 ? 0 : i;
+  }
+  function hrefFor(i){ return slugs[i] ? '#' + slugs[i] : location.pathname + location.search; }
 
   // folio header on every page except the cover
   pages.forEach(function(page, i){
@@ -2872,10 +2899,11 @@
 
   // table of contents
   pages.forEach(function(page, i){
+    if(!page.hasAttribute('data-serves')) return;    // só receitas no sumário
     var a = document.createElement('a');
-    a.href = '#';
-    a.innerHTML = '<span>' + pad(i + 1) + '</span><span>' + page.dataset.title +
-      '</span><span>' + page.dataset.chapter + '</span>';
+    a.href = hrefFor(i);
+    a.dataset.i = i;
+    a.innerHTML = '<span>' + pad(i + 1) + '</span><span>' + page.dataset.title + '</span>';
     a.addEventListener('click', function(e){
       e.preventDefault();
       go(i);
@@ -3020,7 +3048,7 @@
     .concat(chapters.filter(function(c){ return FLAGS[c.name]; }));
   panelOrder.forEach(function(c){
     var a = document.createElement('a');
-    a.href = '#';
+    a.href = hrefFor(c.first);
     var sub = c.count ? (c.count + (c.count === 1 ? ' prato' : ' pratos') + ' · p. ' + pad(c.first + 1)) : ('p. ' + pad(c.first + 1));
     a.innerHTML = flagSvg(c.name) + '<span class="ctext">' + c.name + '<small>' + sub + '</small></span>';
     a.addEventListener('click', function(e){ e.preventDefault(); go(c.first); setChap(false); });
@@ -3072,13 +3100,17 @@
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var finishTurn = null;   // encerra uma virada em andamento, se houver
 
-  function go(i){
+  function go(i, instant){
     var target = Math.max(0, Math.min(total - 1, i));
     if(finishTurn) finishTurn();
     var oldPage = pages[current], newPage = pages[target];
     var forward = target > current;
-    var animate = !reduceMotion && target !== current && !oldPage.hidden;
+    var animate = !instant && !reduceMotion && target !== current && !oldPage.hidden;
     current = target;
+    if(hrefFor(current) !== (location.hash || location.pathname + location.search)){
+      try { history.replaceState(null, '', hrefFor(current)); } catch(e){}
+    }
+    document.title = current === 0 ? baseTitle : pages[current].dataset.title + ' · ' + baseTitle;
 
     if(!animate){
       pages.forEach(function(p, n){ p.hidden = (n !== current); });
@@ -3123,7 +3155,7 @@
       raf = requestAnimationFrame(frame);
     }
     pipEls.forEach(function(p, n){ p.setAttribute('aria-current', n === current ? 'true' : 'false'); });
-    tocEls.forEach(function(p, n){ p.setAttribute('aria-current', n === current ? 'true' : 'false'); });
+    tocEls.forEach(function(p){ p.setAttribute('aria-current', +p.dataset.i === current ? 'true' : 'false'); });
     var chapter = pages[current].dataset.chapter;
     tabEls.forEach(function(t, n){
       t.setAttribute('aria-current', panelOrder[n].name === chapter ? 'true' : 'false');
@@ -3326,7 +3358,11 @@
     if(mqTheme.addEventListener) mqTheme.addEventListener('change', paintButton);
   }
 
-  go(0);
+  go(pageFromHash(), true);
+  window.addEventListener('hashchange', function(){
+    var i = pageFromHash();
+    if(i !== current) go(i);
+  });
 
 })();
 </script>
